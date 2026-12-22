@@ -33,7 +33,7 @@ CHK_MEM_USED = 'memory.used'
 
 QUERIES = f'{CHK_GPU},{CHK_MEM_USED},{CHK_MEM_TOTAL}'
 
-NVIDIA_SMI_COMMAND = f'nvidia-smi --query-gpu={QUERIES} --format=csv,noheader,nounits'
+NVIDIA_SMI_COMMAND = f'nvidia-smi -i 0 --query-gpu={QUERIES} --format=csv,noheader,nounits'
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -85,11 +85,18 @@ class VMMonitor():
     def __init__(   self,
                     sample_interval : int = 5,
                     report_interval : int = 60,
-                    db_file_path : str ='vm_monitor.db'):
+                    db_file_path : str ='vm_monitor.db',
+                    run_test_mode: bool = False):
 
         self.sample_interval = sample_interval
         self.report_interval = report_interval
-        self.db_session = get_session(db_file_path)
+
+        self.run_test_mode = run_test_mode
+
+        if run_test_mode:
+            self.db_session = None
+        else:
+            self.db_session = get_session(db_file_path)
 
         self.gpu_type = self.check_gpu_type()
 
@@ -128,6 +135,11 @@ class VMMonitor():
 
         if self.gpu_type == GPUType.NVIDIA_GPU:
             result = subprocess.run(NVIDIA_SMI_COMMAND, shell=True, capture_output=True, text=True, check=True)
+
+            if self.run_test_mode:
+                print(NVIDIA_SMI_COMMAND)
+                print(result.stdout)
+
             gpu_proc_usage = int(result.stdout.split(',')[0].strip())
             gpu_mem_used = int(result.stdout.split(',')[1].strip())
             gpu_mem_total = int(result.stdout.split(',')[2].strip())
@@ -244,7 +256,10 @@ class VMMonitor():
             # check if it's time to log the hourly peak
             if datetime.now() >= next_report:
 
-                self.log_peak_stats()
+                if self.run_test_mode:
+                    self.display()
+                else:
+                    self.log_peak_stats()
 
                 # reset peak stats for the next interval
                 self.peak_usage_stats.reset()
@@ -255,15 +270,6 @@ class VMMonitor():
             time.sleep(self.sample_interval)
 
 # =================================================================================
-
-def main(config_dict : dict):
-
-    monitor = VMMonitor(sample_interval=config_dict[SAMPLE_INTERVAL],
-                        report_interval=config_dict[REPORT_INTERVAL],
-                        db_file_path=config_dict[DB_FILE_PATH])
-    monitor.run()
-
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 def validate_config(config_dict : dict) -> bool:
 
@@ -276,19 +282,50 @@ def validate_config(config_dict : dict) -> bool:
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-if __name__ == "__main__":
-
-    # Parse command-line arguments
-    parser = argparse.ArgumentParser(description="VM Monitor Client")
-    parser.add_argument('--config', type=str, required=True, help='Path to config YAML file')
-    args = parser.parse_args()
+def run_production(args):
 
     # Load configuration from YAML file
     config = {}
     with open(args.config, 'r', encoding='utf-8') as f:
         config = yaml.safe_load(f)
 
-    if validate_config(config):
-        main(config)
-    else:
+    if not validate_config(config):
         print("Invalid configuration. Please check the config file.")
+        return
+
+    monitor = VMMonitor(sample_interval=config[SAMPLE_INTERVAL],
+                        report_interval=config[REPORT_INTERVAL],
+                        db_file_path=config[DB_FILE_PATH],
+                        run_test_mode=False)
+    monitor.run()
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+def run_test():
+
+    monitor = VMMonitor(sample_interval=1,
+                        report_interval=1,
+                        db_file_path=None,
+                        run_test_mode=True)
+    monitor.run()
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+def main(args):
+
+    if args.test:
+        run_test()
+    else:
+        run_production(args)
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+if __name__ == "__main__":
+
+    # Parse command-line arguments
+    parser = argparse.ArgumentParser(description="VM Monitor Client")
+    parser.add_argument('--config', type=str, required=True, help='Path to config YAML file')
+    parser.add_argument('--test', action='store_true', help='Run in test mode')
+    args = parser.parse_args()
+
+    main(args)

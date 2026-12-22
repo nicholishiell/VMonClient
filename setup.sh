@@ -53,11 +53,28 @@ done
 
 cp requirements.txt "$BIN_DIR/"
 
+# ----------------------------
+# Install Python and virtualenv
+# ----------------------------
+apt-get install -y python3-pip python3-venv virtualenv "$PYTHON_VERSION-venv"
+
+# ----------------------------
+# Create virtual environment and install dependencies
+# ----------------------------
+if [[ -d "$BIN_DIR/venv" ]]; then
+    echo "Removing existing virtual environment at $BIN_DIR/venv..."
+    rm -rf "$BIN_DIR/venv"
+fi
+
 echo "Installing Python dependencies..."
-python -m venv "$BIN_DIR/venv"
-source "$BIN_DIR/venv/bin/activate"
-pip install -r "$BIN_DIR/requirements.txt"
-deactivate
+if ! "$PYTHON_BIN" -m venv "$BIN_DIR/venv"; then
+    echo "Standard venv creation failed; trying virtualenv..."
+    rm -rf "$BIN_DIR/venv"
+    virtualenv -p "$PYTHON_BIN" "$BIN_DIR/venv"
+fi
+
+"$BIN_DIR/venv/bin/python" -m pip install --upgrade pip setuptools wheel
+"$BIN_DIR/venv/bin/python" -m pip install -r "$BIN_DIR/requirements.txt"
 
 # ----------------------------
 # Copy config file
